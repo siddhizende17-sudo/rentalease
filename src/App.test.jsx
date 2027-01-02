@@ -1,8 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { jest } from '@jest/globals';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import jestAxe from 'jest-axe';
-import { AuthModal, CartDrawer, Catalog, ProductModal } from './App.jsx';
+import { AuthModal, CartDrawer, Catalog, Footer, InfoPage, ProductModal } from './App.jsx';
 
 const { axe } = jestAxe;
 
@@ -47,6 +47,30 @@ const products = [
     image: 'https://example.com/desk.jpg',
   },
 ];
+
+describe('footer information pages', () => {
+  test('footer links navigate to complete company, support, and policy pages', async () => {
+    const pages = [
+      { path: '/about', label: 'About us', heading: 'A more flexible way to furnish your home.' },
+      { path: '/careers', label: 'Careers', heading: 'Build a more flexible way to live.' },
+      { path: '/support', label: 'Support', heading: 'Help with your rental.' },
+      { path: '/privacy', label: 'Privacy', heading: 'How RentEase uses your information.' },
+      { path: '/terms', label: 'Terms', heading: 'Using the RentEase application.' },
+    ];
+    const { container } = render(
+      <MemoryRouter initialEntries={['/about']}>
+        <Routes>{pages.map(page => <Route key={page.path} path={page.path} element={<InfoPage />} />)}</Routes>
+        <Footer />
+      </MemoryRouter>,
+    );
+
+    for (const page of pages) {
+      fireEvent.click(within(screen.getByRole('contentinfo')).getByRole('link', { name: page.label }));
+      expect(screen.getByRole('heading', { name: page.heading, level: 1 })).toBeInTheDocument();
+      expect(await axe(container)).toHaveNoViolations();
+    }
+  });
+});
 
 describe('catalog', () => {
   test('combines city, price, and availability filters', () => {

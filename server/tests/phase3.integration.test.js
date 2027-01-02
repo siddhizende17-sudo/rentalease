@@ -47,12 +47,13 @@ test('product management, checkout, rentals, and maintenance persist end to end'
       type: 'Seating',
       price: 400,
       deposit: 200,
-      image: 'https://example.com/chair.jpg',
+      image: `data:image/webp;base64,${'A'.repeat(1024 * 1024 + 1000)}`,
       stock: 1,
       serviceCities: ['Bengaluru'],
     });
     assert.equal(createResponse.status, 201);
     const createdProduct = (await createResponse.json()).data;
+    assert.equal(createdProduct.image.length, 'data:image/webp;base64,'.length + 1024 * 1024 + 1000);
     products.push(createdProduct.id);
 
     const forbiddenUpdate = await request(`/api/v1/products/${createdProduct.id}`, otherVendor, 'PATCH', { price: 450 });
@@ -64,7 +65,7 @@ test('product management, checkout, rentals, and maintenance persist end to end'
     const scheduledAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const checkoutBody = {
       items: [{ productId: createdProduct.id, quantity: 1, tenureMonths: 3 }],
-      delivery: { address: '42 Integration Test Road', city: 'Bengaluru', scheduledAt },
+      delivery: { address: '42 Integration Test Road', city: 'Bengaluru', phone: '9876543210', scheduledAt },
     };
     const rejectedCity = await request('/api/v1/orders', renter, 'POST', {
       ...checkoutBody,
@@ -85,6 +86,7 @@ test('product management, checkout, rentals, and maintenance persist end to end'
     assert.equal(rental.status, 'ACTIVE');
     assert.equal(rental.tenureMonths, 3);
     assert.equal(delivery.status, 'SCHEDULED');
+    assert.equal((await User.findById(renter.id).lean()).phone, '9876543210');
 
     const extensionResponse = await request(`/api/v1/rentals/${rental._id}/extend`, renter, 'POST', { additionalMonths: 1 });
     assert.equal(extensionResponse.status, 200);

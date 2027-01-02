@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
+import { createPortal } from 'react-dom';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
@@ -28,7 +29,6 @@ import {
   MapPin,
   Bell,
   BellRing,
-  UserCog,
 } from 'lucide-react';
 
 function Logo({ inverse = false }) {
@@ -83,7 +83,7 @@ function useDialogAccessibility(open, onClose, dialogRef) {
   }, [open, dialogRef]);
 }
 
-function Header({ cartCount, onCart, onAuth, onLogout, user, token }) {
+function Header({ cartCount, onCart, onAuth, user, token }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
   const nav = [
@@ -99,20 +99,23 @@ function Header({ cartCount, onCart, onAuth, onLogout, user, token }) {
           {nav.map(([to, label]) => (
             <Link key={to} className={location.pathname === to ? 'active' : ''} to={to} onClick={() => setMenuOpen(false)}>{label}</Link>
           ))}
-          <Link to="/admin" onClick={() => setMenuOpen(false)}>For vendors</Link>
-          {user && <Link to="/profile" onClick={() => setMenuOpen(false)}>My profile</Link>}
+          {user && ['VENDOR_ADMIN', 'PLATFORM_ADMIN'].includes(user.role) && (
+            <Link to="/admin" onClick={() => setMenuOpen(false)}>For vendors</Link>
+          )}
         </nav>
         <div className="header-actions">
-          <button className="icon-btn search-top" aria-label="Search" onClick={() => document.querySelector('#catalog-search')?.focus()}><Search size={20} /></button>
           <button className="icon-btn cart-btn" aria-label={`Open cart${cartCount ? `, ${cartCount} items` : ''}`} onClick={onCart}>
             <ShoppingBag size={20} />
             {cartCount > 0 && <span className="cart-count">{cartCount}</span>}
           </button>
-          {user && <NotificationBell token={token} />}
-          <button className="auth-btn" onClick={user ? onLogout : onAuth} aria-label={user ? 'Sign out' : 'Sign in'}>
+          {user && <Link className="profile-header-link" to="/profile" aria-label={`View profile for ${user.name}`}>
             <CircleUserRound size={18} />
-            <span>{user ? 'Sign out' : 'Sign in'}</span>
-          </button>
+            <span>{user.name}</span>
+          </Link>}
+          {user && <NotificationBell token={token} />}
+          {!user && <button className="auth-btn" onClick={onAuth} aria-label="Sign in">
+            <CircleUserRound size={18} /><span>Sign in</span>
+          </button>}
           <button className="icon-btn menu-btn" aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} aria-controls="primary-navigation" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button>
         </div>
       </div>
@@ -125,7 +128,16 @@ function NotificationBell({ token }) {
   const [items, setItems] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [error, setError] = useState('');
+  const [loaded, setLoaded] = useState(false);
+  const dialogRef = useRef(null);
   const navigate = useNavigate();
+  useDialogAccessibility(open, () => setOpen(false), dialogRef);
+  useEffect(() => {
+    if (!open) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, [open]);
   useEffect(() => {
     let active = true;
     const load = async () => {
@@ -137,9 +149,13 @@ function NotificationBell({ token }) {
           setItems(data.data.items);
           setUnreadCount(data.data.unreadCount);
           setError('');
+          setLoaded(true);
         }
       } catch (requestError) {
-        if (active) setError(requestError.response?.data?.error || 'Could not load notifications.');
+        if (active) {
+          setError(requestError.response?.data?.error || 'Could not load notifications.');
+          setLoaded(true);
+        }
       }
     };
     load();
@@ -156,6 +172,7 @@ function NotificationBell({ token }) {
       });
       setItems(current => current.map(item => ({ ...item, readAt: item.readAt || new Date().toISOString() })));
       setUnreadCount(0);
+      setError('');
     } catch (requestError) {
       setError(requestError.response?.data?.error || 'Could not update notifications.');
     }
@@ -184,16 +201,32 @@ function NotificationBell({ token }) {
         {unreadCount ? <BellRing size={19} /> : <Bell size={19} />}
         {unreadCount > 0 && <span className="cart-count">{unreadCount > 9 ? '9+' : unreadCount}</span>}
       </button>
-      {open && <section className="notification-popover" aria-label="Notifications">
-        <div className="notification-popover-head"><strong>Notifications</strong>{unreadCount > 0 && <button onClick={markAllRead}>Mark all read</button>}</div>
-        {error && <p className="form-error" role="alert">{error}</p>}
-        <div className="notification-items">
-          {items.map(item => <button className={item.readAt ? 'notification-item' : 'notification-item unread'} key={item.id} onClick={() => openNotification(item)}>
-            <strong>{item.title}</strong><span>{item.message}</span><small>{formatDate(item.createdAt)}</small>
-          </button>)}
-          {!items.length && !error && <p className="dashboard-empty">You’re all caught up.</p>}
+      {open && createPortal(<>
+        <button type="button" className="notification-backdrop" aria-label="Close notifications" onClick={() => setOpen(false)} />
+        <section ref={dialogRef} id="notification-dialog" className="notification-popover" role="dialog" aria-modal="true" aria-label="Notifications" tabIndex={-1}>
+        <div className="notification-popover-head">
+          <div className="notification-title">
+            <strong>Notifications</strong>
+            <span>{unreadCount ? `${unreadCount} unread` : `${items.length} notifications`}</span>
+          </div>
+          {unreadCount > 0 && <button onClick={markAllRead}>Mark all read</button>}
         </div>
-      </section>}
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <div className="notification-items" aria-live="polite">
+          {items.map(item => <button className={item.readAt ? 'notification-item' : 'notification-item unread'} key={item.id} onClick={() => openNotification(item)}>
+            <span className="notification-item-indicator" aria-hidden="true" />
+            <span className="notification-item-content">
+              <span className="notification-item-title"><strong>{item.title}</strong><small>{formatDate(item.createdAt)}</small></span>
+              <span className="notification-item-message">{item.message}</span>
+            </span>
+          </button>)}
+          {!items.length && !error && <div className="notification-empty">
+            <strong>{loaded ? 'You’re all caught up.' : 'Loading notifications…'}</strong>
+            {loaded && <span>New updates will appear here.</span>}
+          </div>}
+        </div>
+        </section>
+      </>, document.body)}
     </div>
   );
 }
@@ -412,7 +445,7 @@ export function CartDrawer({ open, onClose, cart, setCart }) {
   );
 }
 
-function Checkout({ cart, setCart, user, token, onRequireAuth }) {
+function Checkout({ cart, setCart, user, token, onRequireAuth, onProfileUpdated }) {
   const navigate = useNavigate();
   const [placed, setPlaced] = useState(false);
   const [orderId, setOrderId] = useState('');
@@ -423,6 +456,7 @@ function Checkout({ cart, setCart, user, token, onRequireAuth }) {
   const [selectedAddressId, setSelectedAddressId] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryCity, setDeliveryCity] = useState(user?.city || 'Bengaluru');
+  const [phone, setPhone] = useState(user?.phone || '');
   const [serviceAreas, setServiceAreas] = useState([]);
   useEffect(() => {
     if (!token) return;
@@ -434,6 +468,7 @@ function Checkout({ cart, setCart, user, token, onRequireAuth }) {
       const profile = profileResponse.data.data;
       const addresses = profile.savedAddresses || [];
       setSavedAddresses(addresses);
+      setPhone(profile.phone || '');
       setServiceAreas(areaResponse.data.data.map(area => area.city));
       const defaultAddress = addresses.find(address => address.isDefault);
       if (defaultAddress) {
@@ -473,9 +508,11 @@ function Checkout({ cart, setCart, user, token, onRequireAuth }) {
         delivery: {
           address: form.get('address'),
           city: deliveryCity,
+          phone: phone.trim(),
           scheduledAt: deliverySlots[deliveryIndex].date.toISOString(),
         },
       }, { headers: { Authorization: `Bearer ${token}` } });
+      onProfileUpdated({ phone: phone.trim() });
       setOrderId(data.data.orderId);
       setPlaced(true);
       setCart([]);
@@ -498,7 +535,7 @@ function Checkout({ cart, setCart, user, token, onRequireAuth }) {
               <h2>Delivery address</h2>
               <div className="form-grid">
                 <label>Full name<input defaultValue={user.name} readOnly /></label>
-                <label>Phone number<input defaultValue={user.phone || ''} readOnly placeholder="Add a phone number to your profile" /></label>
+                <label>Phone number<input name="phone" type="tel" inputMode="tel" autoComplete="tel" value={phone} onChange={event => setPhone(event.target.value)} minLength="7" maxLength="30" required placeholder="Enter your mobile number" /></label>
                 {savedAddresses.length > 0 && <label className="span-2">Saved delivery location<select value={selectedAddressId} onChange={event => {
                   const address = savedAddresses.find(item => item._id === event.target.value);
                   setSelectedAddressId(event.target.value);
@@ -544,7 +581,7 @@ function formatCurrency(amount) {
   return `₹${Number(amount || 0).toLocaleString('en-IN')}`;
 }
 
-function Profile({ token, onProfileUpdated }) {
+function Profile({ token, onProfileUpdated, onLogout }) {
   const [profile, setProfile] = useState({ name: '', phone: '', city: 'Bengaluru', savedAddresses: [] });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -590,7 +627,7 @@ function Profile({ token, onProfileUpdated }) {
   return (
     <main className="dashboard-page">
       <div className="container profile-page">
-        <div className="dashboard-head"><div><span className="overline">Account settings</span><h1>Your profile</h1></div><Link className="secondary-btn" to="/rentals">Back to rentals</Link></div>
+        <div className="dashboard-head"><div><span className="overline">Account settings</span><h1>Your profile</h1>{!loading && <p className="profile-display-name">{profile.name}</p>}</div><div className="profile-head-actions"><Link className="secondary-btn" to="/rentals">Back to rentals</Link><button type="button" className="secondary-btn profile-signout-btn" onClick={onLogout}>Sign out</button></div></div>
         {error && <p className="form-error" role="alert">{error}</p>}
         {loading ? <p className="dashboard-empty">Loading profile…</p> : <form className="profile-form" onSubmit={submitProfile}>
           <section className="checkout-card"><h2>Personal details</h2><div className="form-grid">
@@ -715,7 +752,7 @@ function Rentals({ user, token }) {
       <div className="container dashboard-layout">
         <aside className="side-nav"><div className="profile-mini"><span>{user.name.slice(0, 1).toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.email}</small></div></div><nav aria-label="Account navigation"><button className="active"><LayoutDashboard size={18} />Overview</button><Link to="/catalog"><PackageCheck size={18} />Browse catalog</Link></nav></aside>
         <section className="dashboard-main">
-          <div className="dashboard-head"><div><span className="overline">Your account</span><h1>Welcome, {user.name.split(' ')[0]}</h1></div><div className="dashboard-head-actions"><Link className="secondary-btn" to="/profile"><UserCog size={16} /> Profile</Link><Link className="primary-btn" to="/catalog">Rent something</Link></div></div>
+          <div className="dashboard-head"><div><span className="overline">Your account</span><h1>Welcome, {user.name.split(' ')[0]}</h1></div><div className="dashboard-head-actions"><Link className="primary-btn" to="/catalog">Rent something</Link></div></div>
           {error && <div className="dashboard-error" role="alert">{error}<button onClick={() => { setError(''); setRevision(value => value + 1); }}>Try again</button></div>}
           <div className="stat-grid">
             <div><span>Active rentals</span><strong>{loading ? '—' : rentals.length}</strong><small>Monthly value {loading ? '—' : formatCurrency(monthlyValue)}</small></div>
@@ -995,15 +1032,74 @@ function Admin({ token, user }) {
   );
 }
 
+const maxProductImageSize = 20 * 1024 * 1024;
+const maxProductImageDataLength = 2 * 1024 * 1024;
+
+async function compressProductImage(file) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw new Error('Choose a JPG, PNG, or WebP image.');
+  }
+  if (file.size > maxProductImageSize) {
+    throw new Error('Choose an image smaller than 20 MB.');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = await new Promise((resolve, reject) => {
+      const source = new Image();
+      source.onload = () => resolve(source);
+      source.onerror = () => reject(new Error('Could not read this image. Try another file.'));
+      source.src = objectUrl;
+    });
+    if (!image.naturalWidth || !image.naturalHeight) {
+      throw new Error('Could not read this image. Try another file.');
+    }
+
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Image processing is unavailable in this browser.');
+    const initialScale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight));
+
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const scale = initialScale * (0.82 ** attempt);
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+      const blob = await new Promise((resolve, reject) => {
+        canvas.toBlob(
+          result => result ? resolve(result) : reject(new Error('Could not optimize this image. Try another file.')),
+          'image/webp',
+          Math.max(0.47, 0.82 - attempt * 0.07),
+        );
+      });
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('Could not read this image. Try another file.'));
+        reader.readAsDataURL(blob);
+      });
+      if (dataUrl.length <= maxProductImageDataLength) return dataUrl;
+    }
+    throw new Error('This image could not be reduced enough. Choose a smaller image.');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 function InventoryManager({ token }) {
   const blank = { name: '', category: 'Furniture', type: '', price: '', deposit: '', image: '', rating: '0', stock: '1', color: '', serviceCities: 'Bengaluru' };
   const [items, setItems] = useState([]);
   const [form, setForm] = useState(blank);
+  const [uploadedImage, setUploadedImage] = useState('');
   const [editingId, setEditingId] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [processingImage, setProcessingImage] = useState(false);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const imageInputRef = useRef(null);
   const headers = { Authorization: `Bearer ${token}` };
 
   useEffect(() => {
@@ -1016,12 +1112,43 @@ function InventoryManager({ token }) {
   }, [token, refresh]);
 
   const updateForm = (event) => setForm(current => ({ ...current, [event.target.name]: event.target.value }));
+  const updateImageUrl = event => {
+    setUploadedImage('');
+    updateForm(event);
+  };
+  const selectProductImage = async event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setError('');
+    setProcessingImage(true);
+    try {
+      setUploadedImage(await compressProductImage(file));
+    } catch (imageError) {
+      setUploadedImage('');
+      setError(imageError.message);
+      event.target.value = '';
+    } finally {
+      setProcessingImage(false);
+    }
+  };
+  const resetProductForm = () => {
+    setForm(blank);
+    setUploadedImage('');
+    setEditingId('');
+    if (imageInputRef.current) imageInputRef.current.value = '';
+  };
   const submitProduct = async (event) => {
     event.preventDefault();
-    setSaving(true);
     setError('');
+    const image = uploadedImage || form.image.trim();
+    if (!image) {
+      setError('Upload an image or enter an image URL.');
+      return;
+    }
+    setSaving(true);
     const payload = {
       ...form,
+      image,
       price: Number(form.price),
       deposit: Number(form.deposit),
       rating: Number(form.rating),
@@ -1031,8 +1158,7 @@ function InventoryManager({ token }) {
     try {
       if (editingId) await axios.patch(`/api/v1/products/${editingId}`, payload, { headers });
       else await axios.post('/api/v1/products', payload, { headers });
-      setForm(blank);
-      setEditingId('');
+      resetProductForm();
       setRefresh(value => value + 1);
     } catch (requestError) {
       setError(requestError.response?.data?.error || 'Could not save this product.');
@@ -1042,13 +1168,15 @@ function InventoryManager({ token }) {
   };
   const editProduct = (product) => {
     setEditingId(product.id);
+    const isUploadedImage = product.image.startsWith('data:image/');
+    setUploadedImage(isUploadedImage ? product.image : '');
     setForm({
       name: product.name,
       category: product.category,
       type: product.type,
       price: String(product.price),
       deposit: String(product.deposit),
-      image: product.image,
+      image: isUploadedImage ? '' : product.image,
       rating: String(product.rating),
       stock: String(product.stock),
       color: product.color || '',
@@ -1079,10 +1207,16 @@ function InventoryManager({ token }) {
           <label>Monthly rent (₹)<input name="price" type="number" min="1" step="1" value={form.price} onChange={updateForm} required /></label>
           <label>Refundable deposit (₹)<input name="deposit" type="number" min="0" step="1" value={form.deposit} onChange={updateForm} required /></label>
           <label>Units in stock<input name="stock" type="number" min="0" step="1" value={form.stock} onChange={updateForm} required /></label>
-          <label>Image URL<input name="image" type="url" value={form.image} onChange={updateForm} required /></label>
+          <div className="span-2 product-image-upload-field">
+            <label htmlFor="product-image-file">Upload product image</label>
+            <input ref={imageInputRef} id="product-image-file" type="file" accept="image/jpeg,image/png,image/webp" onChange={selectProductImage} disabled={processingImage || saving} aria-describedby="product-image-help" />
+            <span id="product-image-help" className="product-image-help">Choose a JPG, PNG, or WebP image up to 20 MB. It will be optimized before saving.</span>
+            {(uploadedImage || form.image) && <img className="product-image-preview" src={uploadedImage || form.image} alt="Product image preview" />}
+          </div>
+          <label className="span-2">Or use an image URL<input name="image" type="url" value={form.image} onChange={updateImageUrl} placeholder="https://example.com/product.jpg" /></label>
           <label className="span-2">Service cities (comma separated)<input name="serviceCities" value={form.serviceCities} onChange={updateForm} required placeholder="Bengaluru, Mumbai" /></label>
         </div>
-        <div className="inventory-form-actions"><button className="primary-btn" disabled={saving}>{saving ? 'Saving…' : editingId ? 'Save changes' : 'Add product'}</button>{editingId && <button type="button" className="secondary-btn" onClick={() => { setForm(blank); setEditingId(''); }}>Cancel edit</button>}</div>
+        <div className="inventory-form-actions"><button className="primary-btn" disabled={saving || processingImage}>{processingImage ? 'Optimizing image…' : saving ? 'Saving…' : editingId ? 'Save changes' : 'Add product'}</button>{editingId && <button type="button" className="secondary-btn" onClick={resetProductForm}>Cancel edit</button>}</div>
       </form>
       <div className="inventory-list">
         {loading && <p className="dashboard-empty">Loading inventory…</p>}
@@ -1236,8 +1370,151 @@ export function AuthModal({ open, onClose, onLogin }) {
   );
 }
 
-function Footer() {
-  return <footer className="footer"><div className="container footer-grid"><div><Logo inverse /><p>Furniture and appliances for the life you’re building.</p></div><div><h2>Explore</h2><Link to="/catalog">Furniture</Link><Link to="/catalog">Appliances</Link><Link to="/rentals">My rentals</Link></div><div><h2>Company</h2><a href="#about">About us</a><a href="#careers">Careers</a><a href="#support">Support</a></div><div><h2>Stay in the loop</h2><div className="newsletter"><input type="email" aria-label="Email address" placeholder="Email address" /><button type="button" aria-label="Subscribe for updates"><ArrowRight size={17} /></button></div></div></div><div className="container footer-bottom"><span>© 2027 RentEase</span><div><a href="#privacy">Privacy</a><a href="#terms">Terms</a></div></div></footer>;
+const informationPages = {
+  '/about': {
+    eyebrow: 'About RentEase',
+    title: 'A more flexible way to furnish your home.',
+    introduction: 'RentEase is a furniture and appliance rental marketplace built around monthly rentals, scheduled delivery, and renter support.',
+    sections: [
+      {
+        title: 'Browse with clarity',
+        body: 'Explore furniture and appliances by category, delivery city, availability, and monthly price. Product details show the monthly rent, refundable deposit, and available rental tenures.',
+      },
+      {
+        title: 'Rent with a plan',
+        body: 'Add products to your cart, choose delivery details at checkout, and manage your rentals from your account. The application currently records payment as payment at delivery; online payment is not available.',
+      },
+      {
+        title: 'Support throughout the rental',
+        body: 'Renters can request a rental extension or return, submit a maintenance request, and raise a support case from their rentals dashboard.',
+      },
+    ],
+    action: { to: '/catalog', label: 'Browse the collection' },
+  },
+  '/careers': {
+    eyebrow: 'Careers',
+    title: 'Build a more flexible way to live.',
+    introduction: 'We’re glad you’re interested in working with RentEase.',
+    sections: [
+      {
+        title: 'Current opportunities',
+        body: 'There are no open positions published in the application right now. Please check back later for updates.',
+      },
+      {
+        title: 'Interested in RentEase?',
+        body: 'You can explore the current product experience and learn how the marketplace works while we prepare future opportunities.',
+      },
+    ],
+    action: { to: '/catalog', label: 'Explore RentEase' },
+  },
+  '/support': {
+    eyebrow: 'Customer support',
+    title: 'Help with your rental.',
+    introduction: 'RentEase support tools are available from your account. Sign in to see your orders and send a request tied to the right rental.',
+    sections: [
+      {
+        title: 'Maintenance or service issue',
+        body: 'Open My rentals and submit a maintenance request. You can review its status in the same dashboard.',
+      },
+      {
+        title: 'Question about a rental or return',
+        body: 'From My rentals, request an extension or return, or submit a support case with the details of your issue.',
+      },
+      {
+        title: 'Checkout and delivery',
+        body: 'Checkout shows the selected delivery address, available delivery time options, monthly rent, and refundable deposit before you confirm.',
+      },
+    ],
+    action: { to: '/rentals', label: 'Go to my rentals' },
+  },
+  '/privacy': {
+    eyebrow: 'Privacy information',
+    title: 'How RentEase uses your information.',
+    introduction: 'This page describes information handled by the current RentEase application. It is a product summary, not a substitute for a reviewed privacy policy.',
+    sections: [
+      {
+        title: 'Account and rental information',
+        body: 'The application stores account details such as name, email, optional phone number, and city. If you use the service, it also stores saved delivery locations and information needed to manage orders, rentals, deliveries, maintenance, notifications, and support cases.',
+      },
+      {
+        title: 'Cart and sign-in state',
+        body: 'The shopping cart is stored in this browser so it can remain available after a refresh. The current application clears the sign-in session when the page is reloaded.',
+      },
+      {
+        title: 'Payments and email',
+        body: 'Online card payments are not currently integrated. Password-reset emails may be sent through the SMTP provider configured by the operator. Do not send payment-card details through support forms.',
+      },
+      {
+        title: 'Questions and production policy',
+        body: 'The production operator should publish its verified contact details, retention periods, data-rights process, and final privacy policy before opening the service to customers.',
+      },
+    ],
+    action: { to: '/support', label: 'View support options' },
+  },
+  '/terms': {
+    eyebrow: 'Terms of use',
+    title: 'Using the RentEase application.',
+    introduction: 'These notes explain the current application workflow. They are not a final rental contract or legal terms of service.',
+    sections: [
+      {
+        title: 'Listings and availability',
+        body: 'Product names, monthly prices, deposits, service cities, and available units are shown in the catalog. Availability is checked when an order is submitted; a cart does not reserve inventory.',
+      },
+      {
+        title: 'Orders and payment',
+        body: 'Checkout records a rental order and delivery details. Payment is currently handled at delivery; the application does not collect online payments.',
+      },
+      {
+        title: 'Rental changes and support',
+        body: 'Renters can submit extension and return requests, maintenance requests, and support cases from their account. Submitting a request does not itself confirm that it has been approved or completed.',
+      },
+      {
+        title: 'Before a public launch',
+        body: 'The service operator must publish and obtain legal review of the actual rental agreement, fees, cancellation and return rules, delivery terms, and dispute process before accepting customers.',
+      },
+    ],
+    action: { to: '/catalog', label: 'Return to the catalog' },
+  },
+};
+
+export function InfoPage() {
+  const { pathname } = useLocation();
+  const page = informationPages[pathname];
+  if (!page) return <Navigate to="/" replace />;
+  return (
+    <main className="info-page">
+      <div className="container">
+        <header className="info-page-heading">
+          <span className="overline">{page.eyebrow}</span>
+          <h1>{page.title}</h1>
+          <p>{page.introduction}</p>
+        </header>
+        <div className="info-page-sections">
+          {page.sections.map(section => (
+            <section className="info-card" key={section.title}>
+              <h2>{section.title}</h2>
+              <p>{section.body}</p>
+            </section>
+          ))}
+        </div>
+        <Link className="primary-btn info-page-action" to={page.action.to}>{page.action.label} <ArrowRight size={18} /></Link>
+      </div>
+    </main>
+  );
+}
+
+export function Footer() {
+  return (
+    <footer className="footer">
+      <div className="container footer-grid">
+        <div><Logo inverse /><p>Furniture and appliances for the life you’re building.</p></div>
+        <div><h2>Explore</h2><Link to="/catalog">Furniture</Link><Link to="/catalog">Appliances</Link><Link to="/rentals">My rentals</Link></div>
+        <div><h2>Company</h2><Link to="/about">About us</Link><Link to="/careers">Careers</Link><Link to="/support">Support</Link></div>
+        <div><h2>Stay in the loop</h2><p>Explore the latest furniture and appliances available to rent.</p><Link to="/catalog">Browse the collection <ArrowRight size={14} /></Link></div>
+      </div>
+      <div className="container footer-bottom"><span>© 2027 RentEase</span><div><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link></div></div>
+    </footer>
+  );
 }
 
 export default function App() {
@@ -1318,15 +1595,20 @@ export default function App() {
   };
   return (
     <>
-      <Header cartCount={cart.reduce((sum, item) => sum + item.qty, 0)} onCart={() => setCartOpen(true)} onAuth={() => setAuthOpen(true)} onLogout={logout} user={user} token={session?.token} />
+      <Header cartCount={cart.reduce((sum, item) => sum + item.qty, 0)} onCart={() => setCartOpen(true)} onAuth={() => setAuthOpen(true)} user={user} token={session?.token} />
       {notice && <div className="app-notice" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Dismiss">×</button></div>}
       <Routes>
         <Route path="/" element={<Home onAdd={addToCart} products={products} loading={catalogLoading} error={catalogError} onRetry={() => { setCatalogError(''); setCatalogRevision(value => value + 1); }} />} />
         <Route path="/catalog" element={<Catalog onAdd={addToCart} products={products} loading={catalogLoading} error={catalogError} onRetry={() => { setCatalogError(''); setCatalogRevision(value => value + 1); }} />} />
-        <Route path="/checkout" element={<Checkout cart={cart} setCart={setCartAndStore} user={user} token={session?.token} onRequireAuth={() => setAuthOpen(true)} />} />
+        <Route path="/checkout" element={<Checkout cart={cart} setCart={setCartAndStore} user={user} token={session?.token} onRequireAuth={() => setAuthOpen(true)} onProfileUpdated={updateProfile} />} />
         <Route path="/rentals" element={user ? <Rentals user={user} token={session.token} /> : <Navigate to="/" replace />} />
-        <Route path="/profile" element={user ? <Profile token={session.token} onProfileUpdated={updateProfile} /> : <Navigate to="/" replace />} />
+        <Route path="/profile" element={user ? <Profile token={session.token} onProfileUpdated={updateProfile} onLogout={logout} /> : <Navigate to="/" replace />} />
         <Route path="/admin" element={user && ['VENDOR_ADMIN', 'PLATFORM_ADMIN'].includes(user.role) ? <Admin token={session.token} user={user} /> : <Navigate to="/" replace />} />
+        <Route path="/about" element={<InfoPage />} />
+        <Route path="/careers" element={<InfoPage />} />
+        <Route path="/support" element={<InfoPage />} />
+        <Route path="/privacy" element={<InfoPage />} />
+        <Route path="/terms" element={<InfoPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <Footer />

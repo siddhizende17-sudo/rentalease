@@ -2,6 +2,13 @@ import { z } from 'zod';
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid item identifier');
 const tenure = z.number().int().refine(value => [3, 6, 12].includes(value), 'Choose a 3, 6, or 12 month plan');
+const maxProductImageLength = 2 * 1024 * 1024;
+const productImage = z.union([
+  z.string().url().max(maxProductImageLength).refine(value => /^https?:\/\//i.test(value), 'Use an HTTP or HTTPS image URL'),
+  z.string()
+    .max(maxProductImageLength)
+    .regex(/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z\d+/]+={0,2}$/, 'Upload a valid JPG, PNG, or WebP image'),
+]);
 
 export const productSchema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -9,7 +16,7 @@ export const productSchema = z.object({
   type: z.string().trim().min(2).max(80),
   price: z.number().positive().max(1000000),
   deposit: z.number().nonnegative().max(1000000),
-  image: z.string().url().max(2048),
+  image: productImage,
   rating: z.number().min(0).max(5).optional().default(0),
   stock: z.number().int().nonnegative().max(10000),
   color: z.string().trim().max(80).optional().default(''),
@@ -30,6 +37,7 @@ export const checkoutSchema = z.object({
   delivery: z.object({
     address: z.string().trim().min(8).max(300),
     city: z.string().trim().min(2).max(80),
+    phone: z.string().trim().max(30).optional(),
     scheduledAt: z.string().datetime({ offset: true }),
   }),
 });

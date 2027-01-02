@@ -47,7 +47,7 @@ export const app = express();
 const port = process.env.PORT || 4000;
 
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }));
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '3mb' }));
 
 const response = (success, data = null, error = null) => ({ success, data, error });
 const clientError = (status, message) => Object.assign(new Error(message), { status });
@@ -679,6 +679,12 @@ app.post('/api/v1/orders', requireAuth, async (req, res, next) => {
   ), 0);
 
   try {
+    if (parsed.data.delivery.phone !== undefined) {
+      await User.updateOne(
+        { _id: req.user.sub },
+        { $set: { phone: parsed.data.delivery.phone || null } },
+      );
+    }
     order = await Order.create({
       userId: req.user.sub,
       deliveryAddress: parsed.data.delivery.address,

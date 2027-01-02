@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   checkoutSchema,
   profileSchema,
+  productSchema,
   serviceAreaSchema,
 } from '../src/validators.js';
 
@@ -13,6 +14,16 @@ const validCheckout = {
     city: 'Bengaluru',
     scheduledAt: '2027-01-05T10:00:00.000Z',
   },
+};
+
+const validProduct = {
+  name: 'Rental chair',
+  category: 'Furniture',
+  type: 'Living room',
+  price: 400,
+  deposit: 200,
+  image: 'https://example.com/chair.jpg',
+  stock: 1,
 };
 
 test('checkout validation accepts valid item quantities and normalizes address text', () => {
@@ -57,4 +68,24 @@ test('service-area hours require a closing time after opening time', () => {
     deliveryEndHour: 18,
   });
   assert.equal(result.success, false);
+});
+
+test('product images accept HTTP URLs and bounded raster image uploads only', () => {
+  assert.equal(productSchema.safeParse(validProduct).success, true);
+  assert.equal(productSchema.safeParse({
+    ...validProduct,
+    image: `https://example.com/${'a'.repeat(3000)}.webp`,
+  }).success, true);
+  assert.equal(productSchema.safeParse({
+    ...validProduct,
+    image: `data:image/webp;base64,${'a'.repeat(900 * 1024)}`,
+  }).success, true);
+  assert.equal(productSchema.safeParse({
+    ...validProduct,
+    image: 'data:image/svg+xml;base64,YQ==',
+  }).success, false);
+  assert.equal(productSchema.safeParse({
+    ...validProduct,
+    image: `data:image/png;base64,${'a'.repeat(2 * 1024 * 1024)}`,
+  }).success, false);
 });
